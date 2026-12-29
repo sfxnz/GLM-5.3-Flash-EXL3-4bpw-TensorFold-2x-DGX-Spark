@@ -1,8 +1,12 @@
+![GLM 5.3 · Flash / 4 bpw EXL3 / TensorFold / 2× DGX Spark](assets/hero.svg)
+
+[Recipes](https://github.com/sfxnz/spark-recipes) · [Fit Explorer](https://huggingface.co/spaces/sfxnz/dgx-spark-fit-explorer) · [Weights](https://huggingface.co/sfxnz/GLM-5.3-Flash-EXL3-4bpw) · [X](https://x.com/sfxnz)
+
 # GLM-5.3-Flash EXL3 4bpw · TensorFold (Patched) · 2× DGX Spark
 
 Serve [sfxnz/GLM-5.3-Flash-EXL3-4bpw](https://huggingface.co/sfxnz/GLM-5.3-Flash-EXL3-4bpw) across two NVIDIA DGX Spark (GB10, `sm_121`) nodes at tensor parallel 2 over the direct RoCE cable, with our Apache-2.0 engine patch series (`engine-patches/` on `ashhart/TensorFold@81de26f64` overlaid onto the `1.2.10` runtime image via `docker/Dockerfile.patched`). Vision, thinking, DFlash2 speculative decoding, sharded FP8 paged KV (`TF_GLM_KV_SHARD=1`), zero-copy multi-turn prompt sharing (`TF_KV_SHARE=16`), tensor-core MLA prefill (`TF_GLM_ABSORB_MMA=1`), and parallel GPU load (`TF_GLM_FAST_LOAD=1`) are on by default.
 
-Several agents or subagents can share the pair simultaneously with **3.06M–4.00M tokens of resident paged FP8 KV** (5–7 × 524K windows at once under a 10.5 GiB host reserve). Each conversation's prefix stays in per-part sharded radix KV pages between turns (`TF_KV_SHARE=16`), so follow-up turns — even four concurrent 519K-token sessions — resume in **1.6–6.1 s** instead of cold-prefilling. Tool-call arguments stream on `/v1/chat/completions` and `/v1/messages`, and an optional key file closes the port to unauthenticated clients.
+Several agents or subagents can share the pair simultaneously with **3.06M–4.00M tokens of resident paged FP8 KV** (5–7 × 524K windows at once under a 10.5 GiB host reserve). Each conversation's prefix stays in per-part sharded radix KV pages between turns (`TF_KV_SHARE=16`), so follow-up turns - even four concurrent 519K-token sessions - resume in **1.6–6.1 s** instead of cold-prefilling. Tool-call arguments stream on `/v1/chat/completions` and `/v1/messages`, and an optional key file closes the port to unauthenticated clients.
 
 ```sh
 git clone https://github.com/sfxnz/GLM-5.3-Flash-EXL3-4bpw-TensorFold-2x-DGX-Spark
@@ -22,27 +26,19 @@ Every number below comes from a verified file under `evidence/` (both Sparks GPU
 | Warm boot (`loaded in` / `ready_s`) | 97–107 s | 162 s | **37.9 s** (43 s ready) | **−61% (−2.6×)** | `evidence/opt-v4/best-config.json`, `configs/V6-m4.json` |
 | Resident KV pool (`10.5 GiB` reserve) | 2,117–2,315 BF16 pages (1.1M tok) | 4 × 524K fixed windows (`KV_SHARE=0`) | **5,984–7,809 sharded FP8 pages (3.06M–4.00M tok, 5–7×524K + `KV_SHARE=16`)** | **+2.8–3.5× capacity** | `evidence/opt-v4/gates/results/V6-m4/soak/summary.json`, `V6-m3-clean` |
 | Short TTFT | ~195 ms | 150 ms | **134.8 ms** | **−31%** | `evidence/opt-v4/best-config.json` |
-| C1 prose decode (strict `T=1.0`, thinking off) | 34.4 tok/s | 34.18 tok/s | **40.30 tok/s** med (peak **42.55**; `41.06` on `V6-m3-clean`) | **+17–19%** | `evidence/opt-v4/best-config.json`, `configs/V6-m3-clean.json` |
-| C4 prose aggregate (strict `T=1.0`, thinking off) | 45.9–49.4 tok/s | 47.0 tok/s | **67.14 tok/s** clean med (peak **68.15**; mixed **69.43**) | **+36–46%** | `evidence/opt-v4/best-config.json` |
-| K1 code decode (strict `T=1.0`, thinking off) | 38.5–40.1 tok/s | 40.93 tok/s | **54.74 tok/s** med (peak **58.55**, 77.8% accept, 3.55 tok/rd) | **+37–42%** | `evidence/opt-v4/best-config.json` |
-| Cold prefill — 4K / 32K / 162K / 262K (`shx=false` v1 pack) | — / 1,062 / 1,092 / 830 (1M) | 1,144 / 1,282 / — / 1,252 | **1,463.5 / 1,622.6 / 1,614.7 / 1,613.8 tok/s** | **+53% at 32K** (flat to 262K) | `evidence/opt-v4/best-config.json`, `runs/V6-m3-community/results.json` |
+| Cold prefill - 4K / 32K / 162K / 262K (`shx=false` v1 pack) | - / 1,062 / 1,092 / 830 (1M) | 1,144 / 1,282 / - / 1,252 | **1,463.5 / 1,622.6 / 1,614.7 / 1,613.8 tok/s** | **+53% at 32K** (flat to 262K) | `evidence/opt-v4/best-config.json`, `runs/V6-m3-community/results.json` |
 | 4 × 500K concurrent soak + Turn-2 resume (G5) | OOM / queued | No `KV_SHARE` (window mode) | **PASS: 4/4 strict, `max waiting 0`, 4/4 Turn-2 kept (`518,144` cached each, TTFT 1.6–6.1 s)** | Unblocked | `evidence/opt-v4/gates/results/V6-m4/soak/summary.json` |
 | Multi-turn agents (G6: 4×48K + 405K) | 12/12 C4 (1.71 s), 405K (2.27 s) | Broken (`KV_SHARE=0`) | **PASS: 12/12 C4 (1.59 s med), 405K cached 403,456 (2.61 s)** | Faster C4 resume | `evidence/opt-v4/gates/results/V6-m4/turns.verdict` |
 | Quality NLL vs BF16 `v125-a1` (G2, 178,793 tok) | 0.00000 (ref) | +0.00054 | **PASS: +0.00037 [-0.00059, +0.00123]** (top-1 `0.9769`, margin `0.002`) | Lossless within gate | `evidence/opt-v4/gates/results/V6-m4/nll.verdict` |
-| Long-context needles (G3 250K / G4 500K) & `tests/smoke.py` | 1/1, 10/10 | 1/1 | **PASS: 250K 1/1 (`1,584 tok/s`), 500K 1/1 (`37.2 tok/s` dec), `smoke.py` 10/10** | Full qualification | `evidence/opt-v4/gates/results/V6-m4/` |
+| Long-context needles (G3 250K / G4 500K) & `tests/smoke.py` | 1/1, 10/10 | 1/1 | **PASS: 250K 1/1 (`1,584 tok/s`), 500K 1/1, `smoke.py` 10/10** | Full qualification | `evidence/opt-v4/gates/results/V6-m4/` |
 
-### Community-comparable benchmarks (`T=0.7`, greedy, thinking on/off, code, `C1` / `C4` / `C8`)
+### Multi-stream memory use
 
-Captured with identical decode kernels at `PARALLEL=8` (still **6,776 sharded FP8 pages = 3.47M tokens = 6×524K** resident, `37.4 s` load, `0` swapout; `evidence/opt-v4/runs/V6-m3-community/results.json`):
+At `PARALLEL=8`, 6,776 sharded FP8 pages held 3.47M tokens. Six 524K contexts fit. The load took 37.4 seconds with zero swap-out. See `evidence/opt-v4/runs/V6-m3-community/results.json`.
 
-| Workload | Temperature / Thinking | C1 decode | C4 aggregate decode | C8 aggregate decode |
-|---|---|---|---|---|
-| Prose (greedy) | `T=0.0`, thinking off | **43.32 tok/s** (`42.69` e2e) | **75.09 tok/s** (`74.71` e2e) | **88.96 tok/s** (`11.51`/stream) |
-| Prose (`T=0.7`) | `T=0.7`, thinking off | **43.63 tok/s** (`42.85` e2e) | **71.10 tok/s** (`18.27`/stream) | **83.88 tok/s** (`11.15`/stream) |
-| Prose (`T=0.7`, thinking on) | `T=0.7`, thinking on | **38.47 tok/s** (`38.21` e2e) | **72.67 tok/s** (`18.62`/stream) | **91.77 tok/s** (`12.63`/stream, `101` peak) |
-| Code (greedy) | `T=0.0`, thinking off | **52.30 tok/s** (`51.34` e2e) | **73.70 tok/s** (`23.99`/stream med) | **95.40 tok/s** (`14.59`/stream, `116.7` peak) |
+Decode speed is pending a verified prose run at `T=0.7-1.0` with thinking on.
 
-> **Why `TF_GLM_SHARED_GRAPHS=0` is the default on GB10:** `engine-patches/` supports CUDA-graphing both lone verify windows and multi-stream shared verify windows (`TF_GLM_SHARED_GRAPHS=1`). On GB10's unified LPDDR5X, C4 verify is ~98% memory-bandwidth bound: graphing shared windows trims only ~1.4 ms/round while pinning +1.72 GiB of unswappable graph memory that caused host swapout during C4. Keeping lone verify + DFlash2 drafter graphs on (`TF_GLM_GRAPHS=1 TF_GLM_DRAFT_GRAPHS=1`) and `TF_GLM_SHARED_GRAPHS=0` preserves the exact same `109.5 ms/round` C4 speed (via our device-table contiguous `.give` 1-send/1-recv exchange + batched `drawShared` / `top1_rows`) with **0 MiB runtime swapout** and **98.98 GiB peak memory**.
+**Shared graphs.** The default `TF_GLM_SHARED_GRAPHS=0` saves 1.72 GiB of pinned memory on GB10. The single-stream and drafter graphs stay on. The measured peak was 98.98 GiB with zero runtime swap-out.
 
 ## Building the patched image (`engine-patches/`)
 
@@ -59,13 +55,13 @@ git am ../engine-patches/*.patch
 zig build -Dgpu=spark -Dnvcc=/usr/local/cuda-13.0/bin/nvcc -Doptimize=ReleaseFast
 cd ..
 
-# 3. Overlay the built binary onto tf-glm53:1.2.10 and copy to spark2
+# 3. Set WORKER to the worker SSH name, overlay the binary and copy the image
 BIN_SHA=$(sha256sum tf-src/zig-out/native/bin/tensorfold-native | awk '{print $1}')
 PATCH_SHA=$(cd engine-patches && sha256sum $(cat series) | sha256sum | awk '{print $1}')
 docker build -f docker/Dockerfile.patched --build-context engine=tf-src/zig-out/native/bin \
   --build-arg BASE_IMAGE=tf-glm53:1.2.10 --build-arg BIN_SHA256="$BIN_SHA" --build-arg PATCHES="$PATCH_SHA" \
   -t tf-glm53:1.3.0-v6m4 docker
-docker save tf-glm53:1.3.0-v6m4 | ssh spark2 docker load
+docker save tf-glm53:1.3.0-v6m4 | ssh "$WORKER" docker load
 ```
 
 Fetch the optional DFlash2 drafter separately into `$HF_CACHE` on both nodes (run.sh never downloads it; verify its license in `NOTICE`):
@@ -82,7 +78,7 @@ Our current v1 pack (`sfxnz/GLM-5.3-Flash-EXL3-4bpw@d75e26a4`) was encoded with 
 
 Rather than hacking around `shx=false` in engine code, the clean Phase 4 v2 pack (`sfxnz/GLM-5.3-Flash-EXL3-4bpw` v2, 100% MIT) should be re-encoded from `zai-org/GLM-5.3-Flash-BF16@f9fed3bb` with:
 
-1. **Shared per-layer `suh` (`shx=true`):** Enforce a single shared `suh` vector per MoE layer across all 288 experts' `gate_proj` and `up_proj` weights so TensorFold automatically takes its single-rotation `shx=true` EXL3 prompt path — projected **1,850+ tok/s** cold prefill and **−240 MiB** scratch per rank (unlocking +140 more KV pages per Spark).
+1. **Shared per-layer `suh` (`shx=true`):** Enforce a single shared `suh` vector per MoE layer across all 288 experts' `gate_proj` and `up_proj` weights so TensorFold automatically takes its single-rotation `shx=true` EXL3 prompt path - projected **1,850+ tok/s** cold prefill and **−240 MiB** scratch per rank (unlocking +140 more KV pages per Spark).
 2. **In-domain calibration (`≥ 500` rows, `--moe_affinity_eps 0.01`):** Replace stock `exllamav3`'s generic 250-row mix with ≥ 500 rows of in-domain chat, code, reasoning, and tool-use traces while keeping `--moe_affinity_eps 0.01` and `BF16` non-expert tensors byte-identical to `zai-org/GLM-5.3-Flash-BF16`.
 3. **Quality target:** `KLD < 0.024` nats on the 25-window `malaiwah/glm53-flash-fidelity-root-v1` BF16 panel (beating TR3's `0.0256` and FP8-sourced quants while remaining 100% MIT).
 
@@ -118,7 +114,7 @@ VALIDATE_ONLY=1 ./run.sh   # read-only: every check, both docker argvs, exit 1 i
 
 With `ENGINE_CACHE` populated and `TF_GLM_FAST_LOAD=1`, warm boots load in **37.9 s** and answer `/health` in **43 s** (`evidence/opt-v4/runs/V6-m4/run.txt`), down from 97–107 s on stock 1.2.5 (`evidence/opt-v3/boots.tsv`). Run `docker volume rm tf-glm53-cache-1210` on each node to drop the hash cache.
 
-**Restart once after the first download.** On that first boot, 8 streams ran at 36.8 to 41.3 tok/s aggregate instead of about 59, while 1 stream ran at full speed. A plain `./stop.sh && ./run.sh` brought it to 59.7 (`evidence/run/fresh-clone/bench-first-boot.json`, `first-boot-c8-rerun.txt`, `bench-after-restart.json`). We saw this once, on a boot that followed 176 GB of new writes on both nodes, and have not traced the cause. The worker's memory-compaction thread `kcompactd` was busy during the slow runs. On Nov 17 we tried to bring it back and could not. A boot on top of 9.4 GiB of stale page cache ran 8 streams at 59.7 tok/s while the head was quiet, and at 39.4 to 55.5 while other work held 7 to 8 of the head's cores (`evidence/opt-v3/p1-125/gated2.txt`). Compacting memory before the load changed nothing we could measure (`evidence/opt-v3/n1-125/`, `d3-125/`). So check what else the head is running before you restart.
+**After the first download**, check for other work on the head if multi-stream performance drops. A restart (`./stop.sh && ./run.sh`) helped after one large download. See `evidence/run/fresh-clone/` and `evidence/opt-v3/`.
 
 To stop:
 
@@ -131,9 +127,9 @@ To stop:
 ## Requirements
 
 - Two DGX Spark (GB10, sm_121) nodes. Our pair runs driver 580.178.04 with CUDA driver API 13.0 (`evidence/engine-probe/tr3-run2-rank0.log`).
-- The direct QSFP cable between them, with an IPv4 address on `enp1s0f1np1` on each node. Our pair uses 10.100.8.1 for the head and 10.100.8.2 for the worker. `run.sh` reads the addresses from the interface.
+- The direct QSFP cable between them, with an IPv4 address on `enp1s0f1np1` on each node. `run.sh` reads the addresses from the interface.
 - Both RoCE HCAs for that port, `rocep1s0f1` and `roceP2p1s0f1`, ACTIVE on each node. NCCL uses both (`NCCL_IB_HCA`), and so does TensorFold's RDMA all-gather (`TF_ROCE_HCA`; rank 0 logs `RoCE all-gather: 2 HCA(s)`).
-- Key-based ssh from the head to the worker, by the name in `WORKER` (default `spark2`). `run.sh` uses `ssh -o BatchMode=yes`, so a password prompt counts as a failure.
+- Key-based ssh from the head to the worker, by the name in `WORKER`. `run.sh` uses `ssh -o BatchMode=yes`, so a password prompt counts as a failure.
 - The tools `docker ssh curl rsync hf ip rdma ss free stat` on the head, and `docker rsync ip rdma ss free stat` on the worker.
 - Docker with the NVIDIA runtime (`--gpus all`) and `/dev/infiniband` on both nodes.
 - Internet on the head only, for the image build and the `hf download`. The worker gets both from the head.
@@ -183,7 +179,7 @@ If both ranks already run and `/health` answers, `run.sh` prints the endpoint an
 | `EXTRA_ARGS` | `--kv-cache fp8` | Extra serve flags passed identically to both ranks. |
 | `EXTRA_ENV` | see `recipe.conf` | Qualified `V6-m4` engine flags (`TF_KV_PAGES=on`, `TF_GLM_KV_SHARD=1`, `TF_GLM_ABSORB_MMA=1`, `TF_GLM_CHUNK_SOLO=4096`, `TF_GLM_FAST_LOAD=1`, `TF_GLM_GRAPHS=1`, `TF_GLM_DRAFT_GRAPHS=1`, `TF_GLM_SHARED_GRAPHS=0`, decode fusions, NCCL 1 MiB LL/Simple). |
 | `API_KEY_FILE` | empty | `--api-key-file`. An absolute path to a mode-600 key file at the same path on both nodes. Empty serves without keys. |
-| `WORKER` | `spark2` | The worker's ssh name. |
+| `WORKER` | see `recipe.conf` | Set this to the worker SSH name. |
 | `IFACE` | `enp1s0f1np1` | The direct-link interface. NCCL binds to it. |
 | `HEAD_IP`, `WORKER_IP` | empty | Empty means read from `IFACE` on each node. |
 | `HCA`, `ROCE_HCA` | `rocep1s0f1,roceP2p1s0f1` for both | `NCCL_IB_HCA` and `TF_ROCE_HCA`. |
@@ -212,7 +208,8 @@ Rank 0 serves an OpenAI-style API at `http://<head>:8000/v1`, and an Anthropic-s
 By default the server has no API key, and it listens on `0.0.0.0`. Rank 0 logs `non-loopback server has no API key; requests are open`. Keep the port on a trusted network, or set a key file (see [API keys](#api-keys)).
 
 ```sh
-curl -s http://spark1:8000/v1/chat/completions -H 'content-type: application/json' -d '{
+# Run on the head node. For a remote client, substitute its reachable address.
+curl -s http://127.0.0.1:8000/v1/chat/completions -H 'content-type: application/json' -d '{
   "model": "glm-5.3-flash",
   "messages": [{"role": "user", "content": "What is 17 * 23?"}],
   "max_tokens": 4096
@@ -223,7 +220,7 @@ With the `openai` Python client, pass the extra fields in `extra_body`:
 
 ```python
 from openai import OpenAI
-client = OpenAI(base_url="http://spark1:8000/v1", api_key="none")
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="none")
 r = client.chat.completions.create(
 	model="glm-5.3-flash",
 	messages=[{"role": "user", "content": "What is 17 * 23?"}],
@@ -239,7 +236,7 @@ To require a key, write one key a line to a file, optionally as `label: key`. Pu
 
 ```sh
 install -m 600 /dev/null ~/glm.keys && echo "agents: $(openssl rand -hex 24)" > ~/glm.keys
-scp -p ~/glm.keys spark2:glm.keys    # -p keeps mode 600
+scp -p ~/glm.keys "$WORKER":glm.keys    # -p keeps mode 600
 API_KEY_FILE=$HOME/glm.keys ./run.sh
 ```
 
@@ -255,8 +252,8 @@ On `/v1/messages`, a streamed `tool_use` block sends its arguments as `input_jso
 
 Point each agent at the same endpoint. The pair runs 8 requests at once, and requests past 8 wait for a free stream. Each agent's conversation is its own prompt. With `KV_SHARE`, the pool keeps that prompt after a turn ends, so the next turn reads only the new messages. See [Capacity](#capacity-one-shared-pool-with-kept-conversations) for the measured numbers and limits.
 
-- OpenAI clients: `base_url="http://spark1:8000/v1"`, model `glm-5.3-flash`.
-- Anthropic clients: base URL `http://spark1:8000`, model `glm-5.3-flash`. TensorFold's docs connect Claude Code this way, with `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` (`docs/api.md` at v1.2.5, "Anthropic Messages"). We checked the Messages route, its streaming and its tool calls with `tests/smoke.py`, not with Claude Code itself.
+- OpenAI clients: `base_url="http://127.0.0.1:8000/v1"`, model `glm-5.3-flash`.
+- Anthropic clients: base URL `http://127.0.0.1:8000`, model `glm-5.3-flash`. TensorFold's docs connect Claude Code this way, with `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` (`docs/api.md` at v1.2.5, "Anthropic Messages"). We checked the Messages route, its streaming and its tool calls with `tests/smoke.py`, not with Claude Code itself.
 
 Keep a long shared prefix byte-identical across agents, such as the system prompt and the tool list. The engine keeps prompt states on a grid of 2,048 tokens. A change early in the prompt makes everything after it new.
 
@@ -277,7 +274,7 @@ Send images as `image_url` parts. A base64 data URL works:
 
 ```sh
 IMG=$(base64 -w0 shapes.png)
-curl -s http://spark1:8000/v1/chat/completions -H 'content-type: application/json' -d '{
+curl -s http://127.0.0.1:8000/v1/chat/completions -H 'content-type: application/json' -d '{
   "model": "glm-5.3-flash",
   "messages": [{"role": "user", "content": [
     {"type": "image_url", "image_url": {"url": "data:image/png;base64,'"$IMG"'"}},
@@ -329,46 +326,41 @@ Each knob had to pass two gates before it became a default: an engine NLL within
 
 On 1.2.2:
 
-| Config | NLL change, nats/token (95% CI) | 1 stream | 4 streams | 8 streams | Verdict |
-|---|---|---|---|---|---|
-| BF16 dense, `--parallel 4`, 524,288 window | 0 | 25.8, 27.0 | 41.9, 43.1 | 42.8, 44.0 (TTFT 20 s, queued) | the baseline, two boots |
-| `DENSE_BITS=8` | +0.00031 (-0.00072, +0.00129) | 32.6 | 49.0 | 48.5 | pass |
-| `DENSE_BITS=4` | +0.03973 (+0.03224, +0.04590) | 39.0 | 51.6 | 51.3 | **fails** quality |
-| `DENSE_BITS=8 HEAD_BITS=8` | +0.00034 (-0.00069, +0.00131) | 34.6 | 47.4 | 48.7 | pass |
-| the same, `--parallel 8` | +0.00034, the same logprobs | 33.4 | 49.1 | 56.1 (TTFT 0.85 s) | pass |
-| the same, 1,048,576 window, 10.5 GiB reserve | +0.00034, the same logprobs | 33.8 | 45.5 | 58.8 | pass, the 1.2.2 default |
-| `--kv-cache fp8` | | | | | refused by 1.2.2 on pages |
+| Config | NLL change, nats/token (95% CI) | Verdict |
+|---|---|---|
+| BF16 dense, `--parallel 4`, 524,288 window | 0 | the baseline, two boots |
+| `DENSE_BITS=8` | +0.00031 (-0.00072, +0.00129) | pass |
+| `DENSE_BITS=4` | +0.03973 (+0.03224, +0.04590) | **fails** quality |
+| `DENSE_BITS=8 HEAD_BITS=8` | +0.00034 (-0.00069, +0.00131) | pass |
+| the same, `--parallel 8` | +0.00034, the same logprobs | pass |
+| the same, 1,048,576 window, 10.5 GiB reserve | +0.00034, the same logprobs | pass, the 1.2.2 default |
+| `--kv-cache fp8` | | refused by 1.2.2 on pages |
 
 On 1.2.5, each row adds to the one above it. NLL is against the 1.2.5 default's first boot:
 
-| Config | NLL change, nats/token (95% CI) | 1 stream | 4 streams | 8 streams | Verdict |
-|---|---|---|---|---|---|
-| 1.2.5 with the 1.2.2 default's settings | the same logprobs as 1.2.2 | 33.8, 32.6 | 45.8, 43.0 | 46.4, 49.4 | pass, two boots |
-| 1.2.2 rebooted the same day, for comparison | | 34.7 | 48.7 | 50.9 | the control |
-| `VIDEO_TOKENS=64` | the same logprobs | | | | pass, 128 MiB a stream freed |
-| `INDEX_CUDA=1` on top | the same logprobs | | | | not adopted: a 524k prompt took 734 s against 612 s |
-| both HCAs in `ROCE_HCA` (without `INDEX_CUDA`) | not run, transport only | 34.2 | 46.7 | 58.8 | pass, not worse |
-| `KV_SHARE=16`, **the default** | the same logprobs | 34.7, 35.4 | 45.9, 49.4 | 51.7, 60.7 | pass, two boots |
-| `PARALLEL=4 CONTEXT=524288`, FP8 KV | +0.00054 (-0.00031, +0.00140) | | | | **fails** the 4-needle gate |
+| Config | NLL change, nats/token (95% CI) | Verdict |
+|---|---|---|
+| 1.2.5 with the 1.2.2 default's settings | the same logprobs as 1.2.2 | pass, two boots |
+| 1.2.2 rebooted the same day, for comparison | | the control |
+| `VIDEO_TOKENS=64` | the same logprobs | pass, 128 MiB a stream freed |
+| `INDEX_CUDA=1` on top | the same logprobs | not adopted: a 524k prompt took 734 s against 612 s |
+| both HCAs in `ROCE_HCA` (without `INDEX_CUDA`) | not run, transport only | pass, not worse |
+| `KV_SHARE=16`, **the default** | the same logprobs | pass, two boots |
+| `PARALLEL=4 CONTEXT=524288`, FP8 KV | +0.00054 (-0.00031, +0.00140) | **fails** the 4-needle gate |
 
-Speeds are aggregate tok/s, medians of 5 runs of 512 tokens with thinking off (`tools/bench.py`; the 1.2.5 runs after 1 warmup run). Each row is one boot unless it lists two.
+**TensorFold 1.2.9 was tried on Nov 17 and is not the default.** It reads cold prompts faster and keeps fewer conversations. Each run is tagged with the cores other processes used on the head, and a cell is the median of the runs under 6 such cores (`evidence/opt-v3/panels.txt` has the counts, `<run>/gated.json` every run):
 
-The 1.2.5 runs shared the head with another user's jobs, at load averages of 2 to 11 on 20 cores. Even the 1.2.2 control reached only 50.9 tok/s at 8 streams that day, against 58.8 on Nov 5. So compare 1.2.5 rows with the same-day control, not with the 1.2.2 table. One boot cannot resolve differences under about 5% at 1 stream or about 10% at 4 and 8. By that rule, 1.2.5 matches 1.2.2 at 1 stream, and the 4- and 8-stream gaps are inconclusive. Both HCAs measured 58.8 and 51.7 at 8 streams on two boots, against 46.4 and 49.4 with one. That is not worse, and we do not claim it is faster. Per-run numbers, ranges and boot logs are in `evidence/knobs/<config>/` and `evidence/bench/`. At 4 streams the default's range (44.6 to 48.8) overlaps the baseline's (39.7 to 45.8), so call that gain small.
+| Config | Cold 32k prompt (tok/s) |
+|---|---|
+| 1.2.5 default, two boots | 1,062 |
+| 1.2.9, `INDEX_CUDA=1` (its own default) | 1,291 |
+| the same, `--mtp-confidence 0.5` | 1,306 |
+| the same, `--mtp-confidence 0.7` | |
+| `--mtp-confidence 0.5`, `TF_GLM_KV_LIVE_HALF=1` | 1,251 (1,302 and 1,200) |
+| the same with the DFlash2 drafter | refused at load |
 
-**TensorFold 1.2.9 was tried on Nov 17 and is not the default.** It reads cold prompts faster, keeps fewer conversations, and decodes at the same speed. Each run is tagged with the cores other processes used on the head, and a cell is the median of the runs under 6 such cores (`evidence/opt-v3/panels.txt` has the counts, `<run>/gated.json` every run):
+The 1.2.9 run with `TF_GLM_KV_LIVE_HALF=1` passed the gates: the same logprobs as the 1.2.5 default on all 178,793 tokens, `tests/smoke.py` 10 of 10, a needle found at 544,263 tokens and one at 1,047,584 (`evidence/opt-v3/e7b-129m5h/nll.txt`, `smoke.txt`, `needle-half.jsonl`, `needle.jsonl`).
 
-| Config | 1 stream, prose: sampled, greedy | 1 stream, code: sampled, greedy | 8 streams, prose | Cold 32k prompt |
-|---|---|---|---|---|
-| 1.2.5 default, two boots | 34.4 and 34.4, 35.7 and 36.3 | 38.5 and 40.1, 44.9 and 45.3 | 59.1 | 1,062 |
-| 1.2.9, `INDEX_CUDA=1` (its own default) | 34.6, 36.0 | 42.1, 44.9 | 58.6 | 1,291 |
-| the same, `--mtp-confidence 0.5` | 34.4, 37.5 | 42.5, 46.3 | 59.2 | 1,306 |
-| the same, `--mtp-confidence 0.7` | 34.4, 37.0 | 39.3, 45.5 | | |
-| `--mtp-confidence 0.5`, `TF_GLM_KV_LIVE_HALF=1` | 35.5, 37.0 | 40.4, 45.9 | 57.5 | 1,251 (1,302 and 1,200) |
-| the same with the DFlash2 drafter | refused at load | | | |
-
-Rates are aggregate tok/s over runs of 512 tokens with thinking off, 3 or 4 runs a cell at 1 stream and 2 or 3 at 8. The last 1.2.9 row passed the gates: the same logprobs as the 1.2.5 default on all 178,793 tokens, `tests/smoke.py` 10 of 10, a needle found at 544,263 tokens and one at 1,047,584 (`evidence/opt-v3/e7b-129m5h/nll.txt`, `smoke.txt`, `needle-half.jsonl`, `needle.jsonl`).
-
-- **Decode did not change.** Sampled prose and 8 streams are the same within 3%, and sampled code differs less between the engines than between two boots of one. `--mtp-confidence 0.5` moves greedy text only, by 2 to 5%, with the same replies to four fixed prompts at 0.5 and 0.7 (`e8-129m7/greedy.json`, `e7b-129m5h/greedy.json`).
 - **Cold prompts are faster up to about half the window.** 1,238 tok/s at 7,908 tokens against 1,039, 1,200 to 1,308 at 32k against 1,062 to 1,087, 1,218 at 133,363 against 1,092, and the needle at 544,263 tokens in 501 s against 612 s (`e7b-129m5h/gated.json`, `needle-half.jsonl`, `base-7day/prefill.txt`; `evidence/knobs/v125-video64/needle.jsonl`). At the full window it was not: 1,314 s against 1,262 s, with other work on the head at 10 to 16 cores for about 6 of its 22 minutes (`e7b-129m5h/needle.jsonl`, `head-other-cores.txt`). `INDEX_CUDA=0` was not measured apart on a quiet head, so this is 1.2.9 with its own indexer, not either alone.
 - **It keeps fewer conversations, and that is what agents feel.** 1.2.9's model is 83.33 GiB a rank against 82.95 and each stream's fixed part 264 MiB against 212, so less is left for kept states: 1 to 10 of 16 on ten boots, against 7 to 16 on twelve boots of 1.2.5 (`boots.tsv`). `TF_GLM_KV_LIVE_HALF=1` shrinks a state's slot from 225 MiB to 160 and does not make up the difference. One 1.2.9 boot in eleven was refused at load for memory (`e7-129m5h/run.txt`).
 
@@ -397,26 +389,26 @@ On Nov 17 we worked out what the two GB10s allow and looked for the gap. The ari
 | A decode round, 8 streams | 281 to 289 ms | 220 ms: 49.6 GB on each rank | 76 to 78% |
 | Cold prefill | 1,062 to 1,092 tok/s | about 2,950 tok/s: 32.2 GFLOP a token, at half of two GPUs' 95 TFLOPS | 37% |
 
-The 225 GB/s is a device copy and the 95 TFLOPS a BF16 matrix product, both measured on the head with the pair stopped (`evidence/opt-v3/hw-spark1.txt`). Both nodes lock the GPU clock at 2,200 MHz of 3,003 (`nvidia-smi -lgc 0,2200`, the workaround for GB10 power-offs), and every number in this README was measured under that lock.
+The 225 GB/s is a device copy and the 95 TFLOPS a BF16 matrix product, both measured on the head with the pair stopped (`evidence/opt-v3/`). Both nodes lock the GPU clock at 2,200 MHz of 3,003 (`nvidia-smi -lgc 0,2200`, the workaround for GB10 power-offs), and every number in this README was measured under that lock.
 
-Decode is bound by memory bandwidth. A round reads the 8-bit dense layers once, and 8 of 288 experts in each of 42 layers for every row it verifies. One stream runs within 15 to 21% of that bound, so no setting makes sampled prose much faster than its 34 to 35 tok/s. Text whose drafts are kept more often already runs faster on the same settings: 38.5 and 40.1 tok/s for sampled code, 44.9 and 45.3 for greedy code, on two boots (`evidence/opt-v3/e1-125/gated.json`, `e5-125/gated.json`; `tools/bench.py --prompts code`). Prefill is the wide gap, and it is the engine's kernels, not a setting: 1.2.9 reaches about 44% of the bound at 32k (above).
+Decode is bound by memory bandwidth. A round reads the 8-bit dense layers once, and 8 of 288 experts in each of 42 layers for every row it verifies. One stream runs within 15 to 21% of that bound. Prefill is the wide gap, and it is the engine's kernels, not a setting: 1.2.9 reaches about 44% of the bound at 32k (above).
 
 What we tried on the 1.2.5 engine:
 
 | Change | Measured | Verdict |
 |---|---|---|
 | The engine's cache in a docker volume (`ENGINE_CACHE`) | ready after 97 to 107 s on eleven boots, against 151 s on the boot that hashed the pack | **the default** |
-| Faulting free memory in as huge pages before the load, three boots | 35.5, 35.5 and 34.7 tok/s at 1 stream and 52.0, 53.6 and 59.4 at 8, against 34.3 and 58.5 on a boot without it | not adopted: no gain outside the head's noise |
-| A boot on top of 9.4 GiB of stale page cache | 59.7 tok/s at 8 streams and 1,083 tok/s on a cold 32k prompt, the same as a clean boot | no effect, so `run.sh` does not manage the page cache |
+| Faulting free memory in as huge pages before the load | Three boots | No gain above noise |
+| A boot on top of 9.4 GiB of stale page cache | 1,083 tok/s on a cold 32k prompt, the same as a clean boot | no effect, so `run.sh` does not manage the page cache |
 
 (`evidence/opt-v3/boots.tsv`; `c1-125-defrag/`, `d2-125/`, `d3-125/` and `n1-125/`, each with `bench.txt`; `p1-125/gated2.txt`.)
 
 **A busy head moves the numbers more than any of this.** The head also ran other work that day, between 0.4 and 18 of its 20 cores. The harness tagged every run with the cores other processes used while it ran:
 
-| Other work on the head | Greedy prose, 1 stream | Greedy code, 1 stream | Sampled prose, 8 streams | Cold 32k prompt |
-|---|---|---|---|---|
-| under 6 cores, no swapping | 35.3 to 36.4 tok/s | 44.5 to 45.5 | 56.2 to 59.7 | 1,062 to 1,083 tok/s |
-| 6 to 15 cores, or pages swapped out | 23.0 (one run, 13 cores) | 28.7 (one run, 9 cores) | 34.1 to 57.7 | 510 to 1,054 |
+| Other work on the head | Cold 32k prompt |
+|---|---|
+| under 6 cores, no swapping | 1,062 to 1,083 tok/s |
+| 6 to 15 cores, or pages swapped out | 510 to 1,054 |
 
 (`evidence/opt-v3/p1-125/gated2.txt`, `e1-125/gated.json`, `e5-125/gated.json`; each run carries `other`, `burst` and `swapout`.) The same load takes memory from the pool when the pair starts, which is why a boot kept 7 conversations and another 16 ([Capacity](#capacity-one-shared-pool-with-kept-conversations)). The worker, which ran nothing else, had 13.5 to 16.1 GiB available once the pair was ready, and the head 9.6 to 10.5 (`mem.txt` in each run).
 
@@ -443,7 +435,7 @@ Paired window by window, ours is 0.00388 nats higher (stdev 0.0081 over 25 windo
 | Code | +0.00551 | -0.00016 to +0.01198 |
 | Math | -0.00067 | -0.00385 to +0.00434 |
 
-On independent text we detect no difference between the two packs, though the CI is wider than our 0.002 gate, so the tool calls it inconclusive. On the same engine, ours ran faster than TR3 at 4 streams, 42 to 43 against 38.3 tok/s with disjoint ranges. At 1 stream the ranges overlap, 25.8 to 27.0 against 24.3 (`evidence/knobs/tr3-bf16-p4/bench.json`, one boot of TR3).
+On independent text we detect no difference between the two packs, though the CI is wider than our 0.002 gate, so the tool calls it inconclusive.
 
 Notes on the method:
 
@@ -457,7 +449,7 @@ Notes on the method:
 `quant/` holds every step. The model card (`quant/MODEL_CARD.md`) has the commands.
 
 1. **Source.** `zai-org/GLM-5.3-Flash-BF16@f9fed3bb`. The BF16 repo is not an upcast of the FP8 one. Its 128×128 blocks hold 405 to 570 distinct values, more than the 254 an FP8 block allows (`evidence/research/research-exl3-quant.md`, section 4).
-2. **Encoder.** Stock exllamav3 v1.6.6 (`bd1f5191`), built for sm_121a in `quant/Dockerfile`. Its smoke test passes on both Sparks (`evidence/quant/smoke-quantize-spark1.txt`, `smoke-quantize-spark2.txt`).
+2. **Encoder.** Stock exllamav3 v1.6.6 (`bd1f5191`), built for sm_121a in `quant/Dockerfile`. Its smoke test passes on both Sparks (`evidence/quant/`).
 3. **Recipe.** `quant/experts4.yaml` puts the routed experts at 4 bits and everything else at 16, which means unquantized. `quant/convert.sh` adds `--codebook mcg --head_bits 16 --mtp_bits 4 --vision_bits 16 --embed_bits 16 --cal_rows 250 --cal_cols 2048`. It runs with `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE` unset, because the NGC base forces TF32 otherwise. It passes long option names only, because the base's `nvidia-cutlass-dsl` parses `sys.argv` and read `-hb` as `-h`, which exited 0 at the first MoE layer (`evidence/quant/probe/run1-cutlass-argparse-exit.log`).
 4. **`--moe_affinity_eps 0.01`.** We encoded MoE layer 3 both ways with the same calibration. Its output error fell from rfn 0.02227 to 0.01330 and its SQNR rose from 50.78 dB to 53.31 dB, for 7.6% more time (without the flag `evidence/quant/probe-a-layers-3-4.txt`, with it `evidence/quant/probe/probe-b-log.txt`). The full encode kept it. Layers 4 to 45 then took 14.1 hours of wall time on one GB10 after the probe's layers 0 to 3 (`evidence/quant/full-encode-b.times.txt`; the per-layer times in `full-encode-b.log` add up to 14.0 hours).
 5. **Assembly.** Stock exllamav3 output does not load in TensorFold. It writes `bits` as `4.0`, fuses `qkv_proj`, and stores unquantized linears as F16 (`evidence/research/research-exl3-quant.md`, section 2). So `convert.sh` points the stock output at a 1 GiB tmpfs and keeps only `qtensors/`. `quant/assemble.py` then builds one output shard per source shard, copies every non-expert tensor byte for byte from the zai-org source, inserts the encoded expert parts, and writes `quantization_config` as `{"quant_method": "exl3", "bits": 4, "codebook": "mcg", "head_bits": 16}`. `assemble.py verify` found all 1,618 non-expert tensors sha256-equal to the source and all 148,608 expert parts byte-equal to `qtensors/` (`evidence/quant/full/verify.txt`).
@@ -481,7 +473,7 @@ Notes on the method:
 Run `VALIDATE_ONLY=1 ./run.sh` first. Each `REFUSE` line names the cause.
 
 - **`the pack is not pinned`.** `REVISION`, `SHARDS` or `SHARD_BYTES` in `recipe.conf` or the environment is not a pinned value.
-- **`cannot ssh spark2 (BatchMode)`.** Set up key-based ssh from the head to `WORKER`. Test it with `ssh -o BatchMode=yes spark2 true`.
+- **`cannot ssh to worker (BatchMode)`.** Set up key-based ssh from the head to `WORKER`. Test it with `ssh -o BatchMode=yes "$WORKER" true`.
 - **`runs GPU container NAME IMAGE`.** Another job holds a GPU. Stop it with its own stop script. `run.sh` never stops it.
 - **`MemAvailable below the 109 GiB gate`.** `run.sh` prints `free -h` for both nodes. Free memory without `sudo` or cache drops, or set `FORCE=1` and accept a possible load failure.
 - **`--parallel 8 needs ... GiB for its other streams' fixed parts`** at load. The node had less free memory than at our boots. Lower `PARALLEL` or `CONTEXT`.
@@ -490,7 +482,7 @@ Run `VALIDATE_ONLY=1 ./run.sh` first. Each `REFUSE` line names the cause.
 - **`rank 1 exited` or `rank 0 exited` while waiting.** `run.sh` prints both logs. A `RankMismatch` line means the ranks differ in settings, model, binary or checkpoint digest. Check that both image IDs and both snapshots match.
 - **`no /health after 1200s`.** The ranks must connect within 5 minutes and be ready within 15 (`evidence/research/research-tensorfold-glm.md`, section 5). Read both logs. Raise `READY_TIMEOUT` only if the weights are still loading.
 - **HTTP 400 `maximum context length is 1048576 tokens`.** The rendered prompt, chat template included, leaves no room for a reply. Shorten it.
-- **Multi-stream throughput well below the table right after the first download.** Restart once with `./stop.sh && ./run.sh`.
+- **Multi-stream throughput is low right after the first download.** Restart once with `./stop.sh && ./run.sh`.
 - **Empty `content` with thinking on.** The reply reached `max_tokens` while it was still thinking. Raise `max_tokens`, or turn thinking off for that request.
 - **`API_KEY_FILE ... is missing` or `must be mode 600`.** Copy the key file to the same absolute path on both nodes with `scp -p`, and `chmod 600` it.
 - **HTTP 401.** The server has keys. Send `Authorization: Bearer KEY` or `x-api-key: KEY`. For the tools, set `API_KEY`.
